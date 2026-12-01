@@ -200,19 +200,17 @@ export default async (req) => {
       ? "Feature a premium sports car, cinematic vehicle reveal and driving sequence."
       : "Include a cinematic vehicle moment that matches the protagonist.";
 
-    const prompt = `CREATE A CINEMATIC CHARACTER INTRODUCTION TRAILER inspired by Grand Theft Auto VI and the Vice City universe.
+    const prompt = `Create a premium 15-second vertical character reveal inspired by the neon Vice City world of a modern open-world crime game.
 
-REFERENCE PHOTO AND IDENTITY: Use the uploaded photo as the identity reference for the protagonist. Preserve recognizable facial identity, facial structure, skin tone, hairstyle and distinctive features. Do not replace the person with a generic face.
+IDENTITY — The person in the reference image is the ONLY protagonist. Preserve that same person's recognizable face, facial proportions, eyes, nose, lips, skin tone, hairstyle and body proportions in every frame. Keep the same outfit and accessories throughout the entire clip. Do not replace the person, beautify into a different face, create a duplicate, or show a second version of the protagonist.
 
-LIFESTYLE: ${lifestyle}
-PERSONALITY: ${personality}
-WARDROBE AND VISUAL STYLE: ${visual}
-LOCATION AND ENVIRONMENT: ${territory}
-VEHICLE AND ACTION: ${vehicle}
+ONE SCENE ONLY — Use one coherent location for the whole video: ${territory} The selected lifestyle is ${lifestyle} The selected personality is ${personality} The visual direction is ${visual} Include this vehicle as a stationary visual element in the same scene: ${vehicle} Keep the location, time of day, lighting, wardrobe and vehicle consistent from beginning to end.
 
-TRAILER STORY STRUCTURE: (1) CINEMATIC OPENING — establish the selected territory with a wide atmospheric shot, moving camera and dramatic lighting. (2) PROTAGONIST REVEAL — introduce the protagonist based on the reference photo with a cinematic camera move, natural expression and confident posture. (3) LIFESTYLE AND ACTION — show the character interacting with the chosen lifestyle, environment and vehicle, using dynamic but realistic motion. (4) ICONIC FINAL SHOT — finish with a memorable protagonist moment, strong composition and dramatic camera movement.
+ACTION AND CAMERA — This is ONE SINGLE CONTINUOUS TAKE with no cuts. Begin with the protagonist clearly visible in a medium shot, face readable and matching the reference. The camera makes one slow, smooth dolly backward with a gentle cinematic arc, gradually revealing the same Vice City surroundings and the stationary vehicle. The protagonist makes only subtle natural movements: breathing, a small confident head turn toward camera, slight hair and clothing movement in a soft breeze. End on a strong medium hero composition with the same person still clearly recognizable. Keep the protagonist on screen throughout; do not open on an empty city establishing shot.
 
-STYLE: GTA VI / Vice City inspired universe, AAA video-game trailer, cinematic realism, tropical neon atmosphere, dramatic shadows, premium color grading, immersive storytelling, dynamic camera movement and realistic environmental motion. This must feel like a VIDEO GAME CHARACTER INTRODUCTION TRAILER, not a static portrait or slideshow. Vertical 9:16. No text, logos or watermark. Avoid facial distortion, identity changes, unnatural motion, flicker, generic AI imagery and low-quality details.`.trim();
+STRICT CONTINUITY — No scene changes, no location changes, no day-to-night transition, no montage, no jump cuts, no transitions, no split screen, no collage, no still-photo slideshow, no frozen sections, no sudden zooms, no camera whip, no duplicated people, no face morphing, no body morphing, no extra limbs or fingers, no changing clothes, no changing hairstyle, no changing car, and no new characters. Smooth realistic motion only.
+
+VISUAL STYLE — High-end cinematic open-world video game realism, neon tropical Vice City atmosphere, palm trees, art-deco architecture, elegant pink and cyan lighting, controlled dramatic shadows, polished color grading, believable physical movement, clean detailed image. Vertical 9:16. No text, logos or watermark.`.trim();
 
     // Hospedar temporariamente a foto no próprio Netlify.
     // A API Platform do Picsart recebe startFrame como URL pública acessível;
@@ -260,7 +258,7 @@ STYLE: GTA VI / Vice City inspired universe, AAA video-game trailer, cinematic r
               duration: 15,
               resolution: "768p",
               aspectRatio: "9:16",
-              promptExpansionMode: "balanced",
+              promptExpansionMode: "disabled",
               enableSafetyChecker: true
             }
           }
