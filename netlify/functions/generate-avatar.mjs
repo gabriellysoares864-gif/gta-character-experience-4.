@@ -11,7 +11,9 @@ function json(data, status = 200) {
 }
 
 export default async (req) => {
+  // API Platform key (Bearer) for workflow generation, and optional Creative API key for legacy file upload.
   const apiKey = process.env.PICSART_API_KEY;
+  const uploadApiKey = process.env.PICSART_CREATIVE_API_KEY || apiKey;
   let paymentStore = null;
   let currentIntentId = null;
 
@@ -225,7 +227,7 @@ STYLE: GTA VI / Vice City inspired universe, AAA video-game trailer, cinematic r
       {
         method: "POST",
         headers: {
-          "X-Picsart-API-Key": apiKey
+          "X-Picsart-API-Key": uploadApiKey
         },
         body: uploadForm
       }
