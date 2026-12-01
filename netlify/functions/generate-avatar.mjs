@@ -153,52 +153,52 @@ export default async (req) => {
       .join(" | ");
 
     const lifestyle = answerText.includes("Luxuoso")
-      ? "Luxury lifestyle, VIP parties, penthouses, premium fashion, supercars and high-status atmosphere."
+      ? "Upscale VIP atmosphere, refined luxury details and a premium high-status mood."
       : answerText.includes("Criminoso")
-      ? "Underground crime drama, street power, mysterious locations, tense urban nightlife and cinematic danger."
+      ? "Mysterious underground street attitude, dramatic urban mood, no violence or action sequence."
       : answerText.includes("Racer")
-      ? "Underground racing culture, tuned sports cars, speed, adrenaline and cinematic road action."
+      ? "Street-racing visual aesthetic, performance-inspired details, no driving or racing sequence."
       : answerText.includes("Empresário")
-      ? "Business empire, luxury offices, high-rise penthouses, influence and sophisticated lifestyle."
-      : "A distinctive Vice City lifestyle with cinematic urban atmosphere.";
+      ? "Confident entrepreneur presence, polished contemporary luxury and understated success."
+      : "Distinctive Vice City attitude with a confident cinematic presence.";
 
     const personality = answerText.includes("Estratégico")
-      ? "Calm, calculated movements, intelligent expressions, controlled and observant protagonist."
+      ? "Calm, observant and measured presence, with a subtle controlled expression."
       : answerText.includes("Impulsivo")
-      ? "Energetic movements, spontaneous action, intense expressions and unpredictable behavior."
+      ? "Bold expressive presence, conveyed through facial expression rather than large body movements."
       : answerText.includes("Carismático")
-      ? "Magnetic presence, confident smile, natural charisma and captivating interactions."
+      ? "Magnetic presence, natural confident smile and warm eye contact."
       : answerText.includes("Dominante")
-      ? "Commanding presence, powerful posture, confident movement and strong visual framing."
+      ? "Commanding presence, strong posture and steady eye contact."
       : "Confident protagonist with natural, expressive behavior.";
 
     const visual = answerText.includes("Casual tropical")
-      ? "Tropical streetwear, relaxed summer clothing and Miami-inspired fashion."
+      ? "Tropical streetwear, relaxed summer clothing and Miami-inspired styling."
       : answerText.includes("Luxo e elegância")
-      ? "Tailored designer clothing, sophisticated styling and premium accessories."
+      ? "Tailored elegant styling, sophisticated details and premium accessories."
       : answerText.includes("Streetwear")
-      ? "Urban streetwear, oversized clothing, sneakers and modern street fashion."
+      ? "Urban streetwear, oversized silhouette, sneakers and modern street styling."
       : answerText.includes("Ostentação")
-      ? "Extravagant designer fashion, gold accessories and high-status styling."
-      : "Fashion that matches the selected character profile.";
+      ? "Bold premium fashion details and elegant gold accessories."
+      : "Wardrobe styling that complements the reference image.";
 
     const territory = answerText.includes("Praia")
-      ? "Tropical beach, ocean sunset, palm trees, coastal roads and beach-club atmosphere."
+      ? "One tropical waterfront location at sunset, with palm trees, ocean horizon and a refined beach-club atmosphere."
       : answerText.includes("Downtown")
-      ? "Modern skyscrapers, busy streets, rooftop views and urban nightlife."
+      ? "One modern downtown street at blue hour, with art-deco architecture, neon signs and palm trees."
       : answerText.includes("Ruas e avenidas")
-      ? "Cinematic city streets, neon signs, traffic and palm-lined avenues."
-      : "Neon-lit Vice City streets, palm trees, art-deco architecture and tropical nightlife.";
+      ? "One neon-lit Vice City avenue at blue hour, with palm trees, wet pavement and art-deco buildings."
+      : "One neon-lit Vice City street at blue hour, with palm trees, art-deco architecture and tropical nightlife.";
 
     const vehicle = answerText.includes("Moto")
-      ? "Feature a powerful motorcycle and a cinematic riding sequence."
+      ? "One premium motorcycle parked beside the protagonist as a stationary visual element."
       : answerText.includes("Jet ski")
-      ? "Feature a luxury jet ski, tropical water action and coastal scenery."
+      ? "One luxury jet ski floating still beside a tropical dock, as a stationary visual element."
       : answerText.includes("Helicóptero")
-      ? "Feature a luxury helicopter, aerial city shots and a dramatic skyline arrival."
+      ? "One luxury helicopter parked and stationary in the background."
       : answerText.includes("Carro esportivo")
-      ? "Feature a premium sports car, cinematic vehicle reveal and driving sequence."
-      : "Include a cinematic vehicle moment that matches the protagonist.";
+      ? "One premium sports car parked beside the protagonist, with soft headlights, never driving."
+      : "One premium vehicle parked in the same scene as a stationary visual element.";
 
     const prompt = `Create a premium 15-second vertical character reveal inspired by the neon Vice City world of a modern open-world crime game.
 
