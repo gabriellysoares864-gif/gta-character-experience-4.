@@ -271,22 +271,48 @@ STYLE: GTA VI / Vice City inspired universe, AAA video-game trailer, cinematic r
     const generationText = await generationResponse.text();
 
     let generationPayload;
-
     try {
-      generationPayload = JSON.parse(generationText);
+      generationPayload = generationText ? JSON.parse(generationText) : {};
     } catch {
-      await markFailed("Invalid generation response");
+      generationPayload = {};
+    }
+
+    // Return only a short provider error message and HTTP status; never expose credentials or the photo URL.
+    const generationProviderMessage =
+      generationPayload?.error?.message ||
+      generationPayload?.error_description ||
+      generationPayload?.message ||
+      generationPayload?.detail ||
+      generationPayload?.errors?.[0]?.message ||
+      generationPayload?.response?.error?.message ||
+      (!Object.keys(generationPayload).length && generationText ? generationText.slice(0, 300) : null);
+
+    if (!generationResponse.ok) {
+      const diagnostic = {
+        status: generationResponse.status,
+        statusText: generationResponse.statusText,
+        providerMessage: typeof generationProviderMessage === "string"
+          ? generationProviderMessage.slice(0, 300)
+          : null
+      };
+      console.error("[PICSART GENERATION] Request rejected", diagnostic);
+      await markFailed("Generation request rejected (HTTP " + generationResponse.status + ")");
       return json({
-        error: "Resposta inválida ao iniciar a geração do vídeo.",
-        details: generationText
+        error: "O Picsart recusou a solicitação de geração.",
+        httpStatus: generationResponse.status,
+        providerMessage: diagnostic.providerMessage || "O Picsart não informou o motivo. Consulte os logs da função na Netlify."
       }, 502);
     }
 
-    if (!generationResponse.ok) {
-      await markFailed("Generation request rejected");
+    if (!generationText || !Object.keys(generationPayload).length) {
+      console.error("[PICSART GENERATION] Empty or invalid response", {
+        status: generationResponse.status,
+        statusText: generationResponse.statusText
+      });
+      await markFailed("Invalid generation response");
       return json({
-        error: "O Picsart não conseguiu iniciar a geração.",
-        details: generationPayload
+        error: "O Picsart retornou uma resposta inválida ao iniciar a geração.",
+        httpStatus: generationResponse.status
       }, 502);
     }
 
@@ -296,10 +322,20 @@ STYLE: GTA VI / Vice City inspired universe, AAA video-game trailer, cinematic r
       generationPayload?.task_id;
 
     if (!taskId) {
+      const message =
+        generationPayload?.error?.message ||
+        generationPayload?.message ||
+        generationPayload?.detail ||
+        "A resposta não trouxe o identificador da tarefa.";
+      console.error("[PICSART GENERATION] Task ID missing", {
+        status: generationResponse.status,
+        providerMessage: typeof message === "string" ? message.slice(0, 300) : null
+      });
       await markFailed("Task id missing");
       return json({
-        error: "A API não retornou o ID da geração.",
-        details: generationPayload
+        error: "O Picsart não retornou o identificador da geração.",
+        httpStatus: generationResponse.status,
+        providerMessage: typeof message === "string" ? message.slice(0, 300) : null
       }, 502);
     }
 
