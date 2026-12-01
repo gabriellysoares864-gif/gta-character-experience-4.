@@ -11,9 +11,10 @@ function json(data, status = 200) {
 }
 
 export default async (req) => {
-  // API Platform key (Bearer) for workflow generation, and optional Creative API key for legacy file upload.
-  const apiKey = process.env.PICSART_API_KEY;
-  const uploadApiKey = process.env.PICSART_CREATIVE_API_KEY || apiKey;
+  // Preserve the existing secret name from the user's hosting settings while supporting standard names.
+  const existingPicsartKey = process.env["Chave da API do PicsArt"];
+  const apiKey = process.env.PICSART_API_KEY || existingPicsartKey;
+  const uploadApiKey = process.env.PICSART_CREATIVE_API_KEY || existingPicsartKey || apiKey;
   let paymentStore = null;
   let currentIntentId = null;
 
