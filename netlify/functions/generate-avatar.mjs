@@ -234,22 +234,45 @@ STYLE: GTA VI / Vice City inspired universe, AAA video-game trailer, cinematic r
     const uploadText = await uploadResponse.text();
 
     let uploadPayload;
-
     try {
-      uploadPayload = JSON.parse(uploadText);
+      uploadPayload = uploadText ? JSON.parse(uploadText) : {};
     } catch {
-      await markFailed("Invalid upload response");
+      uploadPayload = {};
+    }
+
+    // Safe diagnostics: status and provider message only; never log API keys or photo data.
+    const providerMessage =
+      uploadPayload?.message ||
+      uploadPayload?.error?.message ||
+      uploadPayload?.error ||
+      uploadPayload?.detail ||
+      uploadPayload?.errors?.[0]?.message ||
+      (uploadText && !Object.keys(uploadPayload).length ? uploadText.slice(0, 300) : null);
+
+    if (!uploadResponse.ok) {
+      const diagnostic = {
+        status: uploadResponse.status,
+        statusText: uploadResponse.statusText,
+        providerMessage: typeof providerMessage === "string" ? providerMessage.slice(0, 300) : null
+      };
+      console.error("[PICSART UPLOAD] Provider rejected image upload", diagnostic);
+      await markFailed("Picsart upload failed (HTTP " + uploadResponse.status + ")");
       return json({
-        error: "O Picsart retornou uma resposta inválida no upload.",
-        details: uploadText
+        error: "O Picsart recusou o envio da foto.",
+        status: uploadResponse.status,
+        providerMessage: diagnostic.providerMessage || "O provedor não informou o motivo. Consulte os logs da função na Netlify."
       }, 502);
     }
 
-    if (!uploadResponse.ok) {
-      await markFailed("Upload failed");
+    if (!uploadText || !Object.keys(uploadPayload).length) {
+      console.error("[PICSART UPLOAD] Empty or invalid response", {
+        status: uploadResponse.status,
+        statusText: uploadResponse.statusText
+      });
+      await markFailed("Invalid upload response");
       return json({
-        error: "Não foi possível enviar a foto para o Picsart.",
-        details: uploadPayload
+        error: "O Picsart respondeu ao upload, mas não retornou um JSON válido.",
+        status: uploadResponse.status
       }, 502);
     }
 
