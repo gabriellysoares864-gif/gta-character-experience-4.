@@ -13,6 +13,15 @@ function json(data, status = 200) {
 }
 
 
+
+async function deletePhotoReference(photoToken) {
+  if (!photoToken) return;
+  try {
+    const photoStore = (await import("@netlify/blobs")).getStore("gta-photo-references");
+    await photoStore.delete("photo:" + photoToken);
+  } catch {}
+}
+
 async function submitPicsartModel(apiKey, model, params) {
   const response = await fetch("https://api.picsart.com/workflows/v1/models/submit", {
     method: "POST",
@@ -151,6 +160,7 @@ export default async (req) => {
           generationError: String(reason).slice(0, 400),
           retryInProgress: false
         }));
+        if (isCharacterStage) await deletePhotoReference(paymentRecord.photoToken);
         return json({ status: "failed", error: "A geração não foi concluída. " + String(reason).slice(0, 220) });
       }
 
@@ -171,6 +181,7 @@ export default async (req) => {
             generationError: "A transformação 3D terminou sem retornar a imagem do personagem.",
             retryInProgress: false
           }));
+          await deletePhotoReference(paymentRecord.photoToken);
           return json({ status: "failed", error: "A transformação 3D terminou sem retornar a imagem." });
         }
 
@@ -185,12 +196,7 @@ export default async (req) => {
         }));
 
         // A foto original não é mais necessária depois que o personagem 3D foi criado.
-        if (latest?.photoToken) {
-          try {
-            const photoStore = (await import("@netlify/blobs")).getStore("gta-photo-references");
-            await photoStore.delete("photo:" + latest.photoToken);
-          } catch {}
-        }
+        await deletePhotoReference(latest?.photoToken);
 
         const videoPrompt = latest?.videoPrompt;
         if (!videoPrompt) {
@@ -365,6 +371,7 @@ export default async (req) => {
         generationError: reason,
         retryInProgress: false
       }));
+      await deletePhotoReference(record?.photoToken);
     };
     let answers = {};
 
@@ -445,7 +452,7 @@ export default async (req) => {
       "The character's personality should be conveyed subtly through posture and expression: " + personality,
       "Use art-deco architecture, palm trees, subtle magenta and cyan neon reflections, cinematic blue-hour lighting and polished AAA game-engine materials.",
       "Keep the face sharp and identity unmistakable. One protagonist only. No text, logos, watermark, extra people, duplicated body parts, distorted hands, changed face or exaggerated cartoon proportions."
-    ].join(" ");
+    ].join(String.fromCharCode(10) + String.fromCharCode(10));
 
     const videoPrompt = [
       "Create a premium 15-second vertical in-engine open-world video game character trailer inspired by the cinematic visual language of GTA 6 / Vice City.",
@@ -485,6 +492,12 @@ export default async (req) => {
       "/.netlify/functions/photo-reference?token=" + encodeURIComponent(photoToken),
       new URL(req.url).origin
     ).toString();
+
+    const beforeCharacterSubmit = await paymentStore.get(intentId, { type: "json" });
+    await paymentStore.set(intentId, JSON.stringify({
+      ...beforeCharacterSubmit,
+      photoToken
+    }));
 
 
     // 2. CRIAR PRIMEIRO O PERSONAGEM 3D A PARTIR DA FOTO DO CLIENTE.
