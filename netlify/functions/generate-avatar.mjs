@@ -69,13 +69,11 @@ export default async (req) => {
         }
 
         if (intentId && paymentRecord) {
-          const successfulRetryCount = Number(paymentRecord.qualityRetryCount || 0) + (paymentRecord.retryInProgress ? 1 : 0);
           await blobs.set(intentId, JSON.stringify({
             ...paymentRecord,
             generationStatus: "completed",
             videoUrl,
             completedAt: new Date().toISOString(),
-            qualityRetryCount: successfulRetryCount,
             retryInProgress: false
           }));
         }
@@ -149,9 +147,9 @@ export default async (req) => {
       });
     }
 
-    if (isQualityRetry && qualityRetryCount >= 1) {
+    if (qualityRetryCount >= 1 && (isQualityRetry || payment.generationStatus === "failed")) {
       return json({
-        error: "A tentativa adicional de qualidade desta compra já foi utilizada."
+        error: "A única tentativa adicional desta compra já foi utilizada."
       }, 409);
     }
 
@@ -405,7 +403,8 @@ VISUAL STYLE — High-end cinematic open-world video game realism, neon tropical
       generationStatus: "processing",
       taskId,
       generationStarted: true,
-      retryInProgress: isQualityRetry
+      qualityRetryCount: qualityRetryCount + (isQualityRetry ? 1 : 0),
+      retryInProgress: false
     }));
     return json({
       status: "processing",
