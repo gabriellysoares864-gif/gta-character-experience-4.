@@ -69,7 +69,15 @@ export default async (req) => {
         }
 
         if (intentId && paymentRecord) {
-          await blobs.set(intentId, JSON.stringify({ ...paymentRecord, generationStatus: "completed", videoUrl, completedAt: new Date().toISOString() }));
+          const successfulRetryCount = Number(paymentRecord.qualityRetryCount || 0) + (paymentRecord.retryInProgress ? 1 : 0);
+          await blobs.set(intentId, JSON.stringify({
+            ...paymentRecord,
+            generationStatus: "completed",
+            videoUrl,
+            completedAt: new Date().toISOString(),
+            qualityRetryCount: successfulRetryCount,
+            retryInProgress: false
+          }));
         }
         return json({
           status: "completed",
@@ -79,7 +87,12 @@ export default async (req) => {
 
       if (result?.status === "FAILED") {
         if (intentId && paymentRecord) {
-          await blobs.set(intentId, JSON.stringify({ ...paymentRecord, generationStatus: "failed", generationError: result?.error || "Generation failed" }));
+          await blobs.set(intentId, JSON.stringify({
+            ...paymentRecord,
+            generationStatus: "failed",
+            generationError: result?.error || "Generation failed",
+            retryInProgress: false
+          }));
         }
         return json({
           status: "failed",
@@ -112,8 +125,41 @@ export default async (req) => {
     paymentStore = (await import("@netlify/blobs")).getStore("gta-payments");
     const payment = await paymentStore.get(intentId, { type: "json" });
     if (!payment?.paid) return json({ error: "Pagamento ainda não confirmado. Aguarde a confirmação da Kiwify." }, 402);
-    if (payment.taskId && payment.generationStatus === "processing") return json({ status: "processing", taskId: payment.taskId, message: "Esta compra já está gerando o vídeo." });
-    if (payment.generationStatus === "starting") return json({ error: "A geração já está sendo iniciada. Aguarde alguns instantes." }, 409);
+
+    const isQualityRetry = String(form.get("qualityRetry") || "") === "1";
+    const qualityRetryCount = Number(payment.qualityRetryCount || 0);
+
+    if (payment.generationStatus === "starting") {
+      return json({ error: "A geração já está sendo iniciada. Aguarde alguns instantes." }, 409);
+    }
+
+    if (payment.generationStatus === "processing" && payment.taskId) {
+      return json({
+        status: "processing",
+        taskId: payment.taskId,
+        message: "Esta compra já está gerando o vídeo."
+      });
+    }
+
+    if (payment.generationStatus === "completed" && payment.videoUrl && !isQualityRetry) {
+      return json({
+        status: "completed",
+        videoUrl: payment.videoUrl,
+        message: "Esta compra já possui um trailer concluído."
+      });
+    }
+
+    if (isQualityRetry && qualityRetryCount >= 1) {
+      return json({
+        error: "A tentativa adicional de qualidade desta compra já foi utilizada."
+      }, 409);
+    }
+
+    if (isQualityRetry && !["completed", "failed"].includes(payment.generationStatus)) {
+      return json({
+        error: "A nova tentativa só pode começar depois que a geração anterior terminar."
+      }, 409);
+    }
     const photo = form.get("photo");
     const answersRaw = form.get("answers") || "{}";
 
@@ -129,11 +175,25 @@ export default async (req) => {
       }, 413);
     }
 
-    // Reserve this paid order to avoid duplicate generations.
-    await paymentStore.set(intentId, JSON.stringify({ ...payment, generationStatus: "starting", generationStartedAt: new Date().toISOString() }));
+    // Reserve the paid order. A quality retry is limited to one additional successful render.
+    const startingRecord = {
+      ...payment,
+      generationStatus: "starting",
+      generationStartedAt: new Date().toISOString(),
+      taskId: null,
+      videoUrl: null,
+      generationError: null,
+      retryInProgress: isQualityRetry
+    };
+    await paymentStore.set(intentId, JSON.stringify(startingRecord));
     const markFailed = async (reason) => {
       const record = await paymentStore.get(intentId, { type: "json" });
-      await paymentStore.set(intentId, JSON.stringify({ ...record, generationStatus: "failed", generationError: reason }));
+      await paymentStore.set(intentId, JSON.stringify({
+        ...record,
+        generationStatus: "failed",
+        generationError: reason,
+        retryInProgress: false
+      }));
     };
     let answers = {};
 
@@ -340,7 +400,13 @@ VISUAL STYLE — High-end cinematic open-world video game realism, neon tropical
     // Persist task mapping so the success page can resume polling after refresh.
     await paymentStore.set(`task:${taskId}`, currentIntentId);
     const latestPayment = await paymentStore.get(currentIntentId, { type: "json" });
-    await paymentStore.set(currentIntentId, JSON.stringify({ ...latestPayment, generationStatus: "processing", taskId, generationStarted: true }));
+    await paymentStore.set(currentIntentId, JSON.stringify({
+      ...latestPayment,
+      generationStatus: "processing",
+      taskId,
+      generationStarted: true,
+      retryInProgress: isQualityRetry
+    }));
     return json({
       status: "processing",
       taskId,
@@ -352,7 +418,12 @@ VISUAL STYLE — High-end cinematic open-world video game realism, neon tropical
       try {
         const record = await paymentStore.get(currentIntentId, { type: "json" });
         if (record?.paid && record.generationStatus === "starting") {
-          await paymentStore.set(currentIntentId, JSON.stringify({ ...record, generationStatus: "failed", generationError: error.message || "Unexpected generation error" }));
+          await paymentStore.set(currentIntentId, JSON.stringify({
+            ...record,
+            generationStatus: "failed",
+            generationError: error.message || "Unexpected generation error",
+            retryInProgress: false
+          }));
         }
       } catch {}
     }
