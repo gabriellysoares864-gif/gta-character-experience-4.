@@ -462,7 +462,7 @@ export default async (req) => {
       "ACTION AND CAMERA: One single continuous cinematic take, no cuts. Start with a medium-full hero composition showing both the character and the entire recognizable vehicle together. Use a slow smooth dolly-in with a subtle lateral camera arc, keeping the character's face and vehicle readable. The protagonist makes only subtle natural movements: breathing, a small confident head turn toward camera, a slight relaxed smile, and gentle hair and fabric movement. Soft neon reflections move across the vehicle while its position stays fixed. End with a polished hero composition of the same 3D character beside the same vehicle.",
       "STRICT CONTINUITY: same person, same 3D face, same hair, same outfit, same accessories, same vehicle, same vehicle position, same street and same lighting throughout. No scene changes, cuts, montage, morphing, duplicated characters, face or body changes, extra limbs or fingers, changing clothes, changing vehicle, driving or vehicle motion, sudden movements, text, logos or watermark.",
       "High-end AAA open-world game cutscene, believable 3D game-engine materials, refined cinematic lighting, vertical 9:16."
-    ].join("\\n\\n");
+    ].join(String.fromCharCode(10) + String.fromCharCode(10));
 
     const characterNegativePrompt = "photograph, live-action human, anime, cartoon, toy, different person, changed face, face swap, duplicate person, extra people, extra limbs, deformed hands, distorted vehicle, text, logo, watermark";
     // Hospedar temporariamente a foto no próprio Netlify.
@@ -551,6 +551,7 @@ export default async (req) => {
             generationError: error.message || "Unexpected generation error",
             retryInProgress: false
           }));
+          await deletePhotoReference(record?.photoToken);
         }
       } catch {}
     }
