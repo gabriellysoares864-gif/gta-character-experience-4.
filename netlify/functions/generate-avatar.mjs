@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 const JSON_HEADERS = {
   "Content-Type": "application/json",
   "Cache-Control": "no-store"
@@ -11,10 +13,8 @@ function json(data, status = 200) {
 }
 
 export default async (req) => {
-  // Preserve the existing secret name from the user's hosting settings while supporting standard names.
-  const existingPicsartKey = process.env["Chave da API do PicsArt"];
-  const apiKey = process.env.PICSART_API_KEY || existingPicsartKey;
-  const uploadApiKey = process.env.PICSART_CREATIVE_API_KEY || existingPicsartKey || apiKey;
+  // Picsart API Platform key. Keep the old Netlify variable as a temporary fallback.
+  const apiKey = process.env.PICSART_API_KEY || process.env["Chave da API do PicsArt"];
   let paymentStore = null;
   let currentIntentId = null;
 
@@ -214,87 +214,33 @@ TRAILER STORY STRUCTURE: (1) CINEMATIC OPENING — establish the selected territ
 
 STYLE: GTA VI / Vice City inspired universe, AAA video-game trailer, cinematic realism, tropical neon atmosphere, dramatic shadows, premium color grading, immersive storytelling, dynamic camera movement and realistic environmental motion. This must feel like a VIDEO GAME CHARACTER INTRODUCTION TRAILER, not a static portrait or slideshow. Vertical 9:16. No text, logos or watermark. Avoid facial distortion, identity changes, unnatural motion, flicker, generic AI imagery and low-quality details.`.trim();
 
-    // 1. ENVIAR FOTO PARA O PICSART
-    const uploadForm = new FormData();
+    // Hospedar temporariamente a foto no próprio Netlify.
+    // A API Platform do Picsart recebe startFrame como URL pública acessível;
+    // este fluxo não usa o upload legado da Creative API.
+    const contentType = String(photo.type || "image/jpeg").toLowerCase();
+    const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    if (!allowedImageTypes.has(contentType)) {
+      await markFailed("Unsupported image type: " + contentType);
+      return json({
+        error: "Formato de foto não suportado. Envie JPG, PNG ou WEBP.",
+        contentType
+      }, 415);
+    }
 
-    uploadForm.append(
-      "file",
-      photo,
-      photo.name || "reference.jpg"
-    );
-
-    const uploadResponse = await fetch(
-      "https://video-api.picsart.io/v1/upload",
-      {
-        method: "POST",
-        headers: {
-          "X-Picsart-API-Key": uploadApiKey
-        },
-        body: uploadForm
+    const photoToken = randomUUID().replace(/-/g, "");
+    const photoStore = (await import("@netlify/blobs")).getStore("gta-photo-references");
+    const photoExpiresAt = Date.now() + 6 * 60 * 60 * 1000;
+    await photoStore.set("photo:" + photoToken, photo, {
+      metadata: {
+        contentType,
+        expiresAt: photoExpiresAt
       }
-    );
+    });
 
-    const uploadText = await uploadResponse.text();
-
-    let uploadPayload;
-    try {
-      uploadPayload = uploadText ? JSON.parse(uploadText) : {};
-    } catch {
-      uploadPayload = {};
-    }
-
-    // Safe diagnostics: status and provider message only; never log API keys or photo data.
-    const providerMessage =
-      uploadPayload?.message ||
-      uploadPayload?.error?.message ||
-      uploadPayload?.error ||
-      uploadPayload?.detail ||
-      uploadPayload?.errors?.[0]?.message ||
-      (uploadText && !Object.keys(uploadPayload).length ? uploadText.slice(0, 300) : null);
-
-    if (!uploadResponse.ok) {
-      const diagnostic = {
-        status: uploadResponse.status,
-        statusText: uploadResponse.statusText,
-        providerMessage: typeof providerMessage === "string" ? providerMessage.slice(0, 300) : null
-      };
-      console.error("[PICSART UPLOAD] Provider rejected image upload", diagnostic);
-      await markFailed("Picsart upload failed (HTTP " + uploadResponse.status + ")");
-      return json({
-        error: "O Picsart recusou o envio da foto.",
-        status: uploadResponse.status,
-        providerMessage: diagnostic.providerMessage || "O provedor não informou o motivo. Consulte os logs da função na Netlify."
-      }, 502);
-    }
-
-    if (!uploadText || !Object.keys(uploadPayload).length) {
-      console.error("[PICSART UPLOAD] Empty or invalid response", {
-        status: uploadResponse.status,
-        statusText: uploadResponse.statusText
-      });
-      await markFailed("Invalid upload response");
-      return json({
-        error: "O Picsart respondeu ao upload, mas não retornou um JSON válido.",
-        status: uploadResponse.status
-      }, 502);
-    }
-
-    // Tentar localizar URL da imagem retornada
-    const imageUrl =
-      uploadPayload?.url ||
-      uploadPayload?.data?.url ||
-      uploadPayload?.result?.url ||
-      uploadPayload?.image_url ||
-      uploadPayload?.data?.image_url ||
-      uploadPayload?.result?.image_url;
-
-    if (!imageUrl) {
-      await markFailed("Upload image URL missing");
-      return json({
-        error: "O upload foi realizado, mas não encontramos a URL da imagem.",
-        details: uploadPayload
-      }, 502);
-    }
+    const imageUrl = new URL(
+      "/.netlify/functions/photo-reference?token=" + encodeURIComponent(photoToken),
+      new URL(req.url).origin
+    ).toString();
 
     // 2. SUBMETER GERAÇÃO DO VÍDEO
     const generationResponse = await fetch(
