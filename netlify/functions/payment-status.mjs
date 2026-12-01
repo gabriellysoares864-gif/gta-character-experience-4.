@@ -6,5 +6,13 @@ export default async (req)=>{
   if(!id || !/^[a-zA-Z0-9_-]{20,80}$/.test(id)) return json({error:'Invalid intent'},400);
   const store=getStore('gta-payments');
   const record=await store.get(id,{type:'json'});
-  return json({paid:!!record?.paid,orderRef:record?.orderRef||null,generationStatus:record?.generationStatus||'not_started',taskId:record?.taskId||null,videoUrl:record?.videoUrl||null});
+  const state=record?.generationStatus||'not_started';
+  return json({
+    paid:!!record?.paid,
+    orderRef:record?.orderRef||null,
+    generationStatus:state,
+    taskId:state==='starting'?null:(record?.taskId||null),
+    videoUrl:state==='completed'?(record?.videoUrl||null):null,
+    qualityRetryCount:Number(record?.qualityRetryCount||0)
+  });
 };
