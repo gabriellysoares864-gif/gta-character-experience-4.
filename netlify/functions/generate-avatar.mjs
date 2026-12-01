@@ -12,6 +12,86 @@ function json(data, status = 200) {
   });
 }
 
+
+
+async function deletePhotoReference(photoToken) {
+  if (!photoToken) return;
+  try {
+    const photoStore = (await import("@netlify/blobs")).getStore("gta-photo-references");
+    await photoStore.delete("photo:" + photoToken);
+  } catch {}
+}
+
+async function submitPicsartModel(apiKey, model, params) {
+  const response = await fetch("https://api.picsart.com/workflows/v1/models/submit", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ params: { model, params } })
+  });
+
+  const raw = await response.text();
+  let payload = {};
+  try {
+    payload = raw ? JSON.parse(raw) : {};
+  } catch {
+    payload = {};
+  }
+
+  if (!response.ok) {
+    const message =
+      payload?.error?.message ||
+      payload?.message ||
+      payload?.detail ||
+      payload?.response?.error?.message ||
+      "O provedor não informou o motivo.";
+    const error = new Error("Picsart HTTP " + response.status + ": " + String(message).slice(0, 250));
+    error.httpStatus = response.status;
+    throw error;
+  }
+
+  const taskId =
+    payload?.response?.id ||
+    payload?.id ||
+    payload?.task_id;
+
+  if (!taskId) {
+    throw new Error("O Picsart não retornou o identificador da tarefa.");
+  }
+
+  return taskId;
+}
+
+async function getPicsartModelResult(apiKey, taskId) {
+  const response = await fetch(
+    "https://api.picsart.com/workflows/v1/models/" + encodeURIComponent(taskId) + "/result",
+    { headers: { Authorization: "Bearer " + apiKey } }
+  );
+
+  const raw = await response.text();
+  let payload = {};
+  try {
+    payload = raw ? JSON.parse(raw) : {};
+  } catch {
+    payload = {};
+  }
+
+  if (!response.ok) {
+    const message =
+      payload?.error?.message ||
+      payload?.message ||
+      payload?.detail ||
+      "Não foi possível consultar a tarefa.";
+    const error = new Error("Picsart HTTP " + response.status + ": " + String(message).slice(0, 250));
+    error.httpStatus = response.status;
+    throw error;
+  }
+
+  return payload?.response || {};
+}
+
 export default async (req) => {
   // Picsart API Platform key. Keep the old Netlify variable as a temporary fallback.
   const apiKey = process.env.PICSART_API_KEY || process.env["Chave da API do PicsArt"];
@@ -24,89 +104,182 @@ export default async (req) => {
     }, 500);
   }
 
-  // CONSULTAR STATUS DO VÍDEO
+
+  // CONSULTAR STATUS DA TRANSFORMAÇÃO 3D E DO VÍDEO
   if (req.method === "GET") {
     const taskId = new URL(req.url).searchParams.get("taskId");
+    if (!taskId) return json({ error: "ID da geração não informado." }, 400);
 
-    if (!taskId) {
-      return json({ error: "ID da geração não informado." }, 400);
-    }
     const blobs = (await import("@netlify/blobs")).getStore("gta-payments");
-    const intentId = await blobs.get(`task:${taskId}`, { type: "text" });
+    const intentId = await blobs.get("task:" + taskId, { type: "text" });
     const paymentRecord = intentId ? await blobs.get(intentId, { type: "json" }) : null;
 
+    if (!intentId || !paymentRecord?.paid) {
+      return json({ error: "Não encontramos uma compra aprovada para esta geração." }, 404);
+    }
+
+    if (paymentRecord.generationStatus === "failed") {
+      return json({
+        status: "failed",
+        error: paymentRecord.generationError || "A geração falhou."
+      });
+    }
+
+    // Registros antigos não possuem generationStage: nesses casos o taskId já é o vídeo.
+    const stage = paymentRecord.generationStage || "video";
+
+    if (stage === "video_starting") {
+      const age = Date.now() - Number(paymentRecord.videoSubmitStartedAt || 0);
+      if (age > 120000) {
+        const latest = await blobs.get(intentId, { type: "json" });
+        await blobs.set(intentId, JSON.stringify({
+          ...latest,
+          generationStatus: "failed",
+          generationError: "Não foi possível confirmar o início da etapa de vídeo. Use a tentativa adicional disponível ou contate o suporte.",
+          retryInProgress: false
+        }));
+        return json({ status: "failed", error: "Não foi possível iniciar a etapa de vídeo." });
+      }
+      return json({ status: "processing", taskId, stage: "video_starting" });
+    }
+
+    const isCharacterStage = stage === "character";
+    const modelTaskId = isCharacterStage
+      ? (paymentRecord.characterTaskId || taskId)
+      : (paymentRecord.videoTaskId || taskId);
+
     try {
-      const response = await fetch(
-        `https://api.picsart.com/workflows/v1/models/${taskId}/result`,
-        {
-          headers: {
-            Authorization: `Bearer ${apiKey}`
-          }
-        }
-      );
+      const result = await getPicsartModelResult(apiKey, modelTaskId);
+      const providerStatus = String(result?.status || "").toUpperCase();
 
-      
-      const payload = await response.json();
-
-      if (!response.ok) {
-        return json({
-          error: payload?.error?.message || "Erro ao consultar geração.",
-          details: payload
-        }, 502);
+      if (providerStatus === "FAILED" || providerStatus === "CANCELED") {
+        const reason = result?.error?.message || result?.error || "A geração foi recusada pelo provedor.";
+        await blobs.set(intentId, JSON.stringify({
+          ...paymentRecord,
+          generationStatus: "failed",
+          generationError: String(reason).slice(0, 400),
+          retryInProgress: false
+        }));
+        if (isCharacterStage) await deletePhotoReference(paymentRecord.photoToken);
+        return json({ status: "failed", error: "A geração não foi concluída. " + String(reason).slice(0, 220) });
       }
 
-      const result = payload?.response;
+      if (providerStatus !== "COMPLETED") {
+        return json({ status: "processing", taskId, stage });
+      }
 
-      if (result?.status === "COMPLETED") {
-        const videoUrl =
+      if (isCharacterStage) {
+        const characterImageUrl =
           result?.result?.url ||
-          result?.result?.items?.[0]?.url;
+          result?.result?.items?.[0]?.url ||
+          result?.result?.images?.[0]?.url;
 
-        if (!videoUrl) {
-          return json({
-            error: "A geração terminou, mas não encontramos o vídeo."
-          }, 502);
-        }
-
-        if (intentId && paymentRecord) {
-          await blobs.set(intentId, JSON.stringify({
-            ...paymentRecord,
-            generationStatus: "completed",
-            videoUrl,
-            completedAt: new Date().toISOString(),
-            retryInProgress: false
-          }));
-        }
-        return json({
-          status: "completed",
-          videoUrl
-        });
-      }
-
-      if (result?.status === "FAILED") {
-        if (intentId && paymentRecord) {
+        if (!characterImageUrl) {
           await blobs.set(intentId, JSON.stringify({
             ...paymentRecord,
             generationStatus: "failed",
-            generationError: result?.error || "Generation failed",
+            generationError: "A transformação 3D terminou sem retornar a imagem do personagem.",
             retryInProgress: false
           }));
+          await deletePhotoReference(paymentRecord.photoToken);
+          return json({ status: "failed", error: "A transformação 3D terminou sem retornar a imagem." });
         }
-        return json({
-          status: "failed",
-          error: result?.error || "A geração do vídeo falhou."
-        });
+
+        const latest = await blobs.get(intentId, { type: "json" });
+        await blobs.set(intentId, JSON.stringify({
+          ...latest,
+          generationStatus: "processing",
+          generationStage: "video_starting",
+          characterImageUrl,
+          characterCompletedAt: new Date().toISOString(),
+          videoSubmitStartedAt: Date.now()
+        }));
+
+        // A foto original não é mais necessária depois que o personagem 3D foi criado.
+        await deletePhotoReference(latest?.photoToken);
+
+        const videoPrompt = latest?.videoPrompt;
+        if (!videoPrompt) {
+          const failed = await blobs.get(intentId, { type: "json" });
+          await blobs.set(intentId, JSON.stringify({
+            ...failed,
+            generationStatus: "failed",
+            generationError: "O prompt da etapa de vídeo não foi encontrado.",
+            retryInProgress: false
+          }));
+          return json({ status: "failed", error: "Não encontramos as instruções para montar o vídeo." });
+        }
+
+        try {
+          const videoTaskId = await submitPicsartModel(apiKey, "minimax-h3-max-turbo", {
+            prompt: videoPrompt,
+            startFrame: characterImageUrl,
+            duration: 15,
+            resolution: "768p",
+            promptExpansionMode: "disabled",
+            enableSafetyChecker: true
+          });
+
+          const afterSubmit = await blobs.get(intentId, { type: "json" });
+          const retryCount = Number(afterSubmit?.qualityRetryCount || 0);
+          await blobs.set(intentId, JSON.stringify({
+            ...afterSubmit,
+            generationStatus: "processing",
+            generationStage: "video",
+            videoTaskId,
+            videoStartedAt: new Date().toISOString(),
+            qualityRetryCount: retryCount + (afterSubmit?.retryInProgress ? 1 : 0),
+            retryInProgress: false
+          }));
+
+          return json({ status: "processing", taskId, stage: "video" });
+        } catch (error) {
+          const failed = await blobs.get(intentId, { type: "json" });
+          await blobs.set(intentId, JSON.stringify({
+            ...failed,
+            generationStatus: "failed",
+            generationError: error.message || "Não foi possível iniciar a geração do vídeo.",
+            retryInProgress: false
+          }));
+          return json({
+            status: "failed",
+            error: "A personagem 3D ficou pronta, mas não foi possível iniciar o vídeo. " + String(error.message || "").slice(0, 180)
+          });
+        }
       }
 
-      return json({
-        status: "processing",
-        taskId
-      });
+      // Etapa de vídeo (inclui tarefas antigas criadas antes da integração em duas fases).
+      const videoUrl =
+        result?.result?.url ||
+        result?.result?.items?.[0]?.url;
 
+      if (!videoUrl) {
+        await blobs.set(intentId, JSON.stringify({
+          ...paymentRecord,
+          generationStatus: "failed",
+          generationError: "A geração terminou, mas o vídeo não foi encontrado.",
+          retryInProgress: false
+        }));
+        return json({ status: "failed", error: "A geração terminou, mas não encontramos o vídeo." });
+      }
+
+      await blobs.set(intentId, JSON.stringify({
+        ...paymentRecord,
+        generationStatus: "completed",
+        videoUrl,
+        completedAt: new Date().toISOString(),
+        retryInProgress: false
+      }));
+
+      return json({ status: "completed", videoUrl });
     } catch (error) {
-      return json({
-        error: error.message || "Erro ao consultar o vídeo."
-      }, 500);
+      console.error("[PICSART POLLING] Temporary result lookup error", {
+        taskId,
+        stage,
+        message: error?.message || "Unknown error"
+      });
+      // Falhas transitórias de consulta não encerram uma geração que pode continuar ativa.
+      return json({ status: "processing", taskId, stage });
     }
   }
 
@@ -177,8 +350,14 @@ export default async (req) => {
     const startingRecord = {
       ...payment,
       generationStatus: "starting",
+      generationStage: "character_starting",
       generationStartedAt: new Date().toISOString(),
       taskId: null,
+      characterTaskId: null,
+      characterImageUrl: null,
+      videoTaskId: null,
+      videoPrompt: null,
+      photoToken: null,
       videoUrl: null,
       generationError: null,
       retryInProgress: isQualityRetry
@@ -192,6 +371,7 @@ export default async (req) => {
         generationError: reason,
         retryInProgress: false
       }));
+      await deletePhotoReference(record?.photoToken);
     };
     let answers = {};
 
@@ -258,18 +438,33 @@ export default async (req) => {
       ? "One premium sports car parked beside the protagonist, with soft headlights, never driving."
       : "One premium vehicle parked in the same scene as a stationary visual element.";
 
-    const prompt = `Create a premium 15-second vertical character reveal inspired by the neon Vice City world of a modern open-world crime game.
 
-IDENTITY — The person in the reference image is the ONLY protagonist. Preserve that same person's recognizable face, facial proportions, eyes, nose, lips, skin tone, hairstyle and body proportions in every frame. Keep the same outfit and accessories throughout the entire clip. Do not replace the person, beautify into a different face, create a duplicate, or show a second version of the protagonist.
+    // PROMPTS PADRÃO: primeiro cria o personagem 3D com o veículo; depois anima essa imagem.
+    const characterPrompt = [
+      "Transform the person in the source photo into the same person as a premium stylized-realistic 3D playable character for an original neon tropical open-world video game.",
+      "The result must clearly look like a high-end 3D game character, not a photograph, anime, cartoon or toy.",
+      "Preserve the person's recognizable identity exactly: face shape, facial proportions, eyes, eyebrows, nose, lips, skin tone, age appearance, hairstyle, hair color and distinctive features.",
+      "Keep the person's clothing and accessories recognizable while applying the selected styling: " + visual,
+      "Create a clean vertical 9:16 medium-full hero composition with natural anatomy, hands and proportions. Keep the character large and clearly visible, slightly offset so the selected vehicle also fits in frame.",
+      "Use one coherent location for the whole composition: " + territory,
+      "Place the selected vehicle prominently beside the character, with its full recognizable silhouette visible and not cropped: " + vehicle,
+      "The selected lifestyle is " + lifestyle,
+      "The character's personality should be conveyed subtly through posture and expression: " + personality,
+      "Use art-deco architecture, palm trees, subtle magenta and cyan neon reflections, cinematic blue-hour lighting and polished AAA game-engine materials.",
+      "Keep the face sharp and identity unmistakable. One protagonist only. No text, logos, watermark, extra people, duplicated body parts, distorted hands, changed face or exaggerated cartoon proportions."
+    ].join(String.fromCharCode(10) + String.fromCharCode(10));
 
-ONE SCENE ONLY — Use one coherent location for the whole video: ${territory} The selected lifestyle is ${lifestyle} The selected personality is ${personality} The visual direction is ${visual} Include this vehicle as a stationary visual element in the same scene: ${vehicle} Keep the location, time of day, lighting, wardrobe and vehicle consistent from beginning to end.
+    const videoPrompt = [
+      "Create a premium 15-second vertical in-engine open-world video game character trailer inspired by the cinematic visual language of GTA 6 / Vice City.",
+      "Use the exact 3D game character and the same selected vehicle from the reference image as the only protagonist and vehicle. Preserve the same stylized-realistic 3D face, facial proportions, eyes, eyebrows, lips, skin tone, hairstyle, hair color, outfit and accessories in every frame. Never turn the character into a photorealistic real person.",
+      "SCENE: One continuous scene in the same neon tropical Vice City-inspired location shown in the reference image. The environment is " + territory + " The selected lifestyle is " + lifestyle + " The selected visual direction is " + visual + " The character's attitude is " + personality,
+      "VEHICLE: Keep the selected vehicle prominently beside the protagonist, fully recognizable, with the same color, shape and details as the reference: " + vehicle + " It remains stationary throughout the clip.",
+      "ACTION AND CAMERA: One single continuous cinematic take, no cuts. Start with a medium-full hero composition showing both the character and the entire recognizable vehicle together. Use a slow smooth dolly-in with a subtle lateral camera arc, keeping the character's face and vehicle readable. The protagonist makes only subtle natural movements: breathing, a small confident head turn toward camera, a slight relaxed smile, and gentle hair and fabric movement. Soft neon reflections move across the vehicle while its position stays fixed. End with a polished hero composition of the same 3D character beside the same vehicle.",
+      "STRICT CONTINUITY: same person, same 3D face, same hair, same outfit, same accessories, same vehicle, same vehicle position, same street and same lighting throughout. No scene changes, cuts, montage, morphing, duplicated characters, face or body changes, extra limbs or fingers, changing clothes, changing vehicle, driving or vehicle motion, sudden movements, text, logos or watermark.",
+      "High-end AAA open-world game cutscene, believable 3D game-engine materials, refined cinematic lighting, vertical 9:16."
+    ].join(String.fromCharCode(10) + String.fromCharCode(10));
 
-ACTION AND CAMERA — This is ONE SINGLE CONTINUOUS TAKE with no cuts. Begin with the protagonist clearly visible in a medium shot, face readable and matching the reference. The camera makes one slow, smooth dolly backward with a gentle cinematic arc, gradually revealing the same Vice City surroundings and the stationary vehicle. The protagonist makes only subtle natural movements: breathing, a small confident head turn toward camera, slight hair and clothing movement in a soft breeze. End on a strong medium hero composition with the same person still clearly recognizable. Keep the protagonist on screen throughout; do not open on an empty city establishing shot.
-
-STRICT CONTINUITY — No scene changes, no location changes, no day-to-night transition, no montage, no jump cuts, no transitions, no split screen, no collage, no still-photo slideshow, no frozen sections, no sudden zooms, no camera whip, no duplicated people, no face morphing, no body morphing, no extra limbs or fingers, no changing clothes, no changing hairstyle, no changing car, and no new characters. Smooth realistic motion only.
-
-VISUAL STYLE — High-end cinematic open-world video game realism, neon tropical Vice City atmosphere, palm trees, art-deco architecture, elegant pink and cyan lighting, controlled dramatic shadows, polished color grading, believable physical movement, clean detailed image. Vertical 9:16. No text, logos or watermark.`.trim();
-
+    const characterNegativePrompt = "photograph, live-action human, anime, cartoon, toy, different person, changed face, face swap, duplicate person, extra people, extra limbs, deformed hands, distorted vehicle, text, logo, watermark";
     // Hospedar temporariamente a foto no próprio Netlify.
     // A API Platform do Picsart recebe startFrame como URL pública acessível;
     // este fluxo não usa o upload legado da Creative API.
@@ -298,118 +493,51 @@ VISUAL STYLE — High-end cinematic open-world video game realism, neon tropical
       new URL(req.url).origin
     ).toString();
 
-    // 2. SUBMETER GERAÇÃO DO VÍDEO
-    const generationResponse = await fetch(
-      "https://api.picsart.com/workflows/v1/models/submit",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          params: {
-            model: "minimax-h3-max-turbo",
-            params: {
-              prompt,
-              startFrame: imageUrl,
-              duration: 15,
-              resolution: "768p",
-              aspectRatio: "9:16",
-              promptExpansionMode: "disabled",
-              enableSafetyChecker: true
-            }
-          }
-        })
-      }
-    );
+    const beforeCharacterSubmit = await paymentStore.get(intentId, { type: "json" });
+    await paymentStore.set(intentId, JSON.stringify({
+      ...beforeCharacterSubmit,
+      photoToken
+    }));
 
-    const generationText = await generationResponse.text();
 
-    let generationPayload;
+    // 2. CRIAR PRIMEIRO O PERSONAGEM 3D A PARTIR DA FOTO DO CLIENTE.
+    let characterTaskId;
     try {
-      generationPayload = generationText ? JSON.parse(generationText) : {};
-    } catch {
-      generationPayload = {};
-    }
-
-    // Return only a short provider error message and HTTP status; never expose credentials or the photo URL.
-    const generationProviderMessage =
-      generationPayload?.error?.message ||
-      generationPayload?.error_description ||
-      generationPayload?.message ||
-      generationPayload?.detail ||
-      generationPayload?.errors?.[0]?.message ||
-      generationPayload?.response?.error?.message ||
-      (!Object.keys(generationPayload).length && generationText ? generationText.slice(0, 300) : null);
-
-    if (!generationResponse.ok) {
-      const diagnostic = {
-        status: generationResponse.status,
-        statusText: generationResponse.statusText,
-        providerMessage: typeof generationProviderMessage === "string"
-          ? generationProviderMessage.slice(0, 300)
-          : null
-      };
-      console.error("[PICSART GENERATION] Request rejected", diagnostic);
-      await markFailed("Generation request rejected (HTTP " + generationResponse.status + ")");
-      return json({
-        error: "O Picsart recusou a solicitação de geração.",
-        httpStatus: generationResponse.status,
-        providerMessage: diagnostic.providerMessage || "O Picsart não informou o motivo. Consulte os logs da função na Netlify."
-      }, 502);
-    }
-
-    if (!generationText || !Object.keys(generationPayload).length) {
-      console.error("[PICSART GENERATION] Empty or invalid response", {
-        status: generationResponse.status,
-        statusText: generationResponse.statusText
+      characterTaskId = await submitPicsartModel(apiKey, "picsart-qwen-image-edit", {
+        imageUrls: [imageUrl],
+        prompt: characterPrompt,
+        negativePrompt: characterNegativePrompt
       });
-      await markFailed("Invalid generation response");
+    } catch (error) {
+      await markFailed(error.message || "Não foi possível criar o personagem 3D.");
       return json({
-        error: "O Picsart retornou uma resposta inválida ao iniciar a geração.",
-        httpStatus: generationResponse.status
+        error: "Não foi possível transformar sua foto em personagem 3D.",
+        httpStatus: error.httpStatus || 502,
+        providerMessage: String(error.message || "").slice(0, 300)
       }, 502);
     }
 
-    const taskId =
-      generationPayload?.response?.id ||
-      generationPayload?.id ||
-      generationPayload?.task_id;
-
-    if (!taskId) {
-      const message =
-        generationPayload?.error?.message ||
-        generationPayload?.message ||
-        generationPayload?.detail ||
-        "A resposta não trouxe o identificador da tarefa.";
-      console.error("[PICSART GENERATION] Task ID missing", {
-        status: generationResponse.status,
-        providerMessage: typeof message === "string" ? message.slice(0, 300) : null
-      });
-      await markFailed("Task id missing");
-      return json({
-        error: "O Picsart não retornou o identificador da geração.",
-        httpStatus: generationResponse.status,
-        providerMessage: typeof message === "string" ? message.slice(0, 300) : null
-      }, 502);
-    }
-
-    // Persist task mapping so the success page can resume polling after refresh.
-    await paymentStore.set(`task:${taskId}`, currentIntentId);
+    // O mesmo identificador acompanha todo o fluxo; o backend alterna internamente
+    // da tarefa de imagem para a tarefa de vídeo sem exigir nova navegação do cliente.
+    await paymentStore.set("task:" + characterTaskId, currentIntentId);
     const latestPayment = await paymentStore.get(currentIntentId, { type: "json" });
     await paymentStore.set(currentIntentId, JSON.stringify({
       ...latestPayment,
       generationStatus: "processing",
-      taskId,
-      generationStarted: true,
-      qualityRetryCount: qualityRetryCount + (isQualityRetry ? 1 : 0),
-      retryInProgress: false
+      generationStage: "character",
+      taskId: characterTaskId,
+      characterTaskId,
+      videoTaskId: null,
+      videoPrompt,
+      photoToken,
+      qualityRetryCount
     }));
+
     return json({
       status: "processing",
-      taskId,
-      message: "Seu vídeo está sendo criado."
+      taskId: characterTaskId,
+      stage: "character",
+      message: "Estamos transformando sua foto em personagem 3D. Depois, vamos animá-lo em um trailer de 15 segundos."
     });
 
   } catch (error) {
@@ -423,6 +551,7 @@ VISUAL STYLE — High-end cinematic open-world video game realism, neon tropical
             generationError: error.message || "Unexpected generation error",
             retryInProgress: false
           }));
+          await deletePhotoReference(record?.photoToken);
         }
       } catch {}
     }
